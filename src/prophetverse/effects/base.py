@@ -378,7 +378,7 @@ class BaseEffect(BaseObject):
         data: Dict,
         predicted_effects: Optional[Dict[str, jnp.ndarray]] = None,
         params: Optional[Dict[str, jnp.ndarray]] = None,
-    ) -> jnp.ndarray:
+    ) -> Optional[jnp.ndarray]:
         """Apply and return the effect values.
 
         Parameters
@@ -401,7 +401,7 @@ class BaseEffect(BaseObject):
 
         if isinstance(data, list):
             if self._broadcasted == "columns":
-                x = 0
+                x = None
                 for i, _data in enumerate(data):
                     effect_ = self.effects_[self.columns_[i]]
                     with numpyro.handlers.scope(prefix=str(self.columns_[i])):
@@ -410,8 +410,10 @@ class BaseEffect(BaseObject):
                             predicted_effects=predicted_effects,
                             params=params,
                         )
+                    if out is None:
+                        continue
                     out = numpyro.deterministic(str(self.columns_[i]), out)
-                    x += out
+                    x = out if x is None else x + out
             elif self._broadcasted == "panel":
                 x = []
                 for i, _data in enumerate(data):
@@ -757,7 +759,7 @@ class BaseAdditiveOrMultiplicativeEffect(BaseEffect):
             data=data, predicted_effects=predicted_effects, *args, **kwargs
         )
 
-        if self.effect_mode == "additive":
+        if x is None or self.effect_mode == "additive":
             return x
 
         base_effect = 0

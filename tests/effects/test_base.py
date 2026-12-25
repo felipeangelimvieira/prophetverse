@@ -109,6 +109,113 @@ def test_broadcasting_columns():
     assert jnp.allclose(out, expected), "Broadcasting effect prediction failed."
 
 
+def test_broadcasting_columns_all_none():
+
+    class SkippingEffect(BaseEffect):
+        _tags = {
+            "capability:multivariate_input": False,
+            "requires_fit_before_transform": False,
+        }
+
+        def _predict(self, data, predicted_effects, params):
+            return None
+
+    effect = SkippingEffect()
+    X = pd.DataFrame(
+        data={"exog": [1.0, 2.0, 3.0], "exog2": [4.0, 5.0, 6.0]},
+        index=pd.date_range("2021-01-01", periods=3),
+    )
+    Xt = effect.transform(X, fh=X.index)
+
+    with numpyro.handlers.trace() as trace, numpyro.handlers.seed(rng_seed=0):
+        out = effect.predict(data=Xt)
+
+    assert out is None
+    assert "exog" not in trace
+    assert "exog2" not in trace
+
+
+def test_broadcasting_columns_partial_none():
+
+    class ConditionalEffect(BaseEffect):
+        _tags = {
+            "capability:multivariate_input": False,
+            "requires_fit_before_transform": False,
+        }
+
+        def _predict(self, data, predicted_effects, params):
+            if float(jnp.sum(data)) == 0.0:
+                return None
+            return data * 2.0
+
+    effect = ConditionalEffect()
+    X = pd.DataFrame(
+        data={"zero_col": [0.0, 0.0, 0.0], "active_col": [1.0, 2.0, 3.0]},
+        index=pd.date_range("2021-01-01", periods=3),
+    )
+    Xt = effect.transform(X, fh=X.index)
+
+    with numpyro.handlers.trace() as trace, numpyro.handlers.seed(rng_seed=0):
+        out = effect.predict(data=Xt)
+
+    expected = jnp.array([[2.0], [4.0], [6.0]])
+    assert out is not None
+    assert jnp.allclose(out, expected)
+    assert "zero_col" not in trace
+    assert "active_col" in trace
+
+
+def test_broadcasting_columns_panel_none():
+
+    class PanelSkippingEffect(BaseEffect):
+        _tags = {
+            "capability:panel": False,
+            "capability:multivariate_input": False,
+            "requires_fit_before_transform": False,
+        }
+
+        def _predict(self, data, predicted_effects, params):
+            return None
+
+    effect = PanelSkippingEffect()
+    base_df = pd.DataFrame(
+        data={"exog": [1.0, 2.0, 3.0], "exog2": [4.0, 5.0, 6.0]},
+        index=pd.date_range("2021-01-01", periods=3),
+    )
+    X = pd.concat({0: base_df, 1: base_df * 2}, axis=0)
+    Xt = effect.transform(X, fh=X.index.get_level_values(-1).unique())
+
+    with numpyro.handlers.trace(), numpyro.handlers.seed(rng_seed=0):
+        out = effect.predict(data=Xt)
+
+    assert out is None
+
+
+def test_multiplicative_effect_none_output():
+
+    class MultiplicativeSkippingEffect(BaseAdditiveOrMultiplicativeEffect):
+        _tags = {
+            "capability:multivariate_input": False,
+            "requires_fit_before_transform": False,
+        }
+
+        def _predict(self, data, predicted_effects, params):
+            return None
+
+    effect = MultiplicativeSkippingEffect(effect_mode="multiplicative")
+    X = pd.DataFrame(
+        data={"exog": [1.0, 2.0, 3.0], "exog2": [4.0, 5.0, 6.0]},
+        index=pd.date_range("2021-01-01", periods=3),
+    )
+    Xt = effect.transform(X, fh=X.index)
+    trend = jnp.ones((3, 1))
+
+    with numpyro.handlers.trace(), numpyro.handlers.seed(rng_seed=0):
+        out = effect.predict(data=Xt, predicted_effects={"trend": trend})
+
+    assert out is None
+
+
 def test_broadcasting_panel():
 
     class SimpleEffect(BaseEffect):
